@@ -193,9 +193,32 @@ localhost-only allowlist by default. Inside compose the API reaches the server a
 
 ## Screenshots
 
-| File | Shows |
-|---|---|
-| `mlflow-experiments.png` | Runs recorded in the MLflow tracking UI |
-| `model-registry.png` | `IrisClassifier` versions and the `production` alias on v3 |
-| `api-health.png` | `/health` reporting the registry, not the local file, as the model source |
-| `streamlit-ui.png` | Frontend returning a prediction served by registry version 3 |
+### Experiment tracking
+
+Every training run is recorded with its parameters, metrics and artifacts, so two
+configurations can be compared instead of one silently overwriting the other.
+
+![MLflow experiments](screenshots/mlflow-experiments.png)
+
+### Model Registry
+
+`IrisClassifier` accumulates a version per run, while the `production` alias stays
+on the version that was actually promoted — here v3, not the newest one. Moving a
+model into production is a one-row change, and rolling back is the same operation
+in reverse.
+
+![Model registry](screenshots/model-registry.png)
+
+### The API serves the registry, not a local file
+
+`/health` reports where the loaded model came from: the alias, the resolved
+version and the run that produced it.
+
+![API health endpoint](screenshots/api-health.png)
+
+### Streamlit frontend
+
+The UI holds no model. It posts the four measurements to the API and renders the
+response, including which registry version answered.
+
+![Streamlit frontend](screenshots/streamlit-ui.png)
