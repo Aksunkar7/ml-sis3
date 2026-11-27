@@ -3,4 +3,8 @@ __pycache__/
 *.pyc
 .git/
 .gitignore
+mlflow.db
+mlruns/
+mlartifacts/
+screenshots/
 README.md

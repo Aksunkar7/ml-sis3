@@ -1,0 +1,87 @@
+# Three long-running services plus a one-shot trainer.
+#
+#   ui (8501)  ->  api (8000)  ->  mlflow (5000)
+#
+# Inside this network a service is reachable by its own name, so the UI talks
+# to http://api:8000 and the API to http://mlflow:5000. "localhost" inside a
+# container means that container itself, which is why no address below uses it.
+
+services:
+  mlflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow
+    container_name: sis3-mlflow
+    ports:
+      - "5000:5000"
+    volumes:
+      # Named volume: runs and registered models outlive the containers.
+      - mlflow-data:/mlflow
+    healthcheck:
+      # No curl in the slim image, so the check is a one-line Python request.
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  trainer:
+    # Same image as the API; only the command differs. Runs once, registers a
+    # model, promotes it and exits. Without this the registry on a fresh
+    # volume would be empty and the API would have nothing to load.
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: sis3-trainer
+    command: >
+      python train.py
+      --C 1.0
+      --run-name docker-baseline
+      --promote
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: sis3-api
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_NAME: IrisClassifier
+      MODEL_ALIAS: production
+    ports:
+      - "8000:8000"
+    depends_on:
+      # Waits for the trainer to exit with code 0, so by the time the API
+      # starts there is a version carrying the 'production' alias.
+      trainer:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    container_name: sis3-ui
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mlflow-data:

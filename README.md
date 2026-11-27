@@ -1,19 +1,143 @@
-# Iris Classifier API — FastAPI + Docker
+# Iris Classifier — Streamlit + FastAPI + MLflow
 
-A scikit-learn classifier trained on the Iris dataset and served as a REST API
-with FastAPI, packaged into a Docker image.
+SIS-3. A continuation of **Practical Task 6**
+([ml-fastapi-docker](https://github.com/Aksunkar7/ml-fastapi-docker)), where the
+model was trained, served through FastAPI and containerised. This repository adds
+the two pieces that turn that deployment into an ML system: a **Streamlit frontend**
+and **MLflow** for experiment tracking and model lifecycle management.
+
+## Architecture
+
+```
+┌──────────────┐   HTTP POST /predict   ┌──────────────┐
+│   Streamlit  │ ─────────────────────► │   FastAPI    │
+│    :8501     │ ◄───────────────────── │    :8000     │
+└──────────────┘      prediction        └──────┬───────┘
+                                               │ models:/IrisClassifier@production
+                                               ▼
+                                        ┌──────────────┐
+      train.py ───────────────────────► │    MLflow    │
+            params, metrics, artifacts, │    :5000     │
+            registered model version    └──────────────┘
+```
+
+The frontend holds no model and never imports scikit-learn. It collects the four
+measurements, posts them to the API and renders the response. All inference lives
+behind the API, which is what makes this a pipeline rather than two independent
+programs.
+
+## What the assignment asked for, and where it lives
+
+| Requirement | Implementation |
+|---|---|
+| Simple frontend | `streamlit_app.py` — sliders, prediction, probability chart |
+| Create an MLflow experiment | `train.py`, `mlflow.set_experiment("iris-classification")` |
+| Log model parameters | `mlflow.log_params({C, max_iter, random_state})` |
+| Log evaluation metrics | `mlflow.log_metrics({accuracy, f1_macro})` |
+| Log model artifacts | `mlflow.sklearn.log_model(...)` + `classification_report.txt` |
+| Register in Model Registry | `mlflow.register_model(..., "IrisClassifier")` |
+| Assign model name and version | name `IrisClassifier`, versions auto-incremented, alias `production` |
 
 ## Project structure
 
 ```
-ml-fastapi-docker/
-├── train.py           # trains the model and saves the artifact
-├── main.py            # FastAPI application
-├── model.joblib       # trained artifact (committed on purpose, see Notes)
-├── requirements.txt   # pinned dependencies
-├── Dockerfile         # container build instructions
-├── .dockerignore
+ml-sis3/
+├── train.py              # trains, logs to MLflow, registers the model
+├── main.py               # FastAPI app; loads the model from the registry
+├── streamlit_app.py      # frontend; talks to the API over HTTP only
+├── model.joblib          # fallback artifact (committed on purpose, see Notes)
+├── requirements.txt      # local development
+├── requirements-api.txt  # API image only
+├── requirements-ui.txt   # UI image only
+├── Dockerfile.mlflow     # tracking server + registry
+├── Dockerfile.api        # FastAPI service (also runs train.py as the trainer)
+├── Dockerfile.ui         # Streamlit service
+├── docker-compose.yml
+├── screenshots/
 └── README.md
+```
+
+## Local development
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Three terminals:
+
+```bash
+# 1 — tracking server
+mlflow server --host 0.0.0.0 --port 5000 \
+  --backend-store-uri sqlite:///mlflow.db \
+  --default-artifact-root ./mlartifacts
+
+# 2 — train a couple of runs
+python train.py --C 1.0  --run-name logreg-C1
+python train.py --C 0.01 --run-name logreg-C001
+
+# 3 — API, then the UI
+uvicorn main:app --reload --port 8000
+streamlit run streamlit_app.py
+```
+
+### train.py
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--C` | `1.0` | Inverse regularisation strength |
+| `--max-iter` | `200` | Solver iterations |
+| `--run-name` | — | Label shown in the MLflow UI |
+| `--promote` | off | Move the `production` alias onto this version |
+
+Every run registers a new version. Promotion is deliberately separate: a newer
+model is not automatically a better one. The only exception is the very first run,
+which promotes itself because otherwise the API would have nothing to serve.
+
+## Running everything in Docker
+
+```bash
+docker compose up --build
+```
+
+| Service | URL |
+|---|---|
+| Streamlit UI | http://localhost:8501 |
+| FastAPI docs | http://localhost:8000/docs |
+| MLflow UI | http://localhost:5000 |
+
+Compose starts four services in order: `mlflow`, then a one-shot `trainer` that
+trains and registers a model, then `api`, then `ui`. The trainer exists because a
+fresh volume means an empty registry, and the API has to have something to load;
+`depends_on: service_completed_successfully` holds the API back until it exits.
+
+Stop with `docker compose down`, or `docker compose down -v` to also discard the
+MLflow volume and start from an empty registry.
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /` | Liveness |
+| `GET /health` | Which model this process serves: source, version, originating run |
+| `POST /predict` | Prediction, confidence, per-class probabilities |
+
+```bash
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"sepal_length":5.1,"sepal_width":3.5,"petal_length":1.4,"petal_width":0.2}'
+```
+
+```json
+{
+  "prediction": "setosa",
+  "class_id": 0,
+  "confidence": 0.9808,
+  "probabilities": {"setosa": 0.9808, "versicolor": 0.0192, "virginica": 0.0},
+  "model_source": "models:/IrisClassifier@production",
+  "model_version": "4"
+}
 ```
 
 ## Model
@@ -24,159 +148,54 @@ ml-fastapi-docker/
 | Preprocessing | `StandardScaler` |
 | Estimator | `LogisticRegression(max_iter=200)` |
 | Split | 80 / 20, stratified, `random_state=42` |
-| Test accuracy | **0.9333** |
+| Test accuracy | **0.9333** (`C=1.0`) |
 
-Preprocessing and the estimator are wrapped in a single `sklearn.pipeline.Pipeline`
-and serialised together, so the exact scaling used during training is reapplied at
-inference time.
+Unchanged from Practical Task 6, so the two submissions are directly comparable.
 
-`model.joblib` stores a dictionary:
+## Notes on the design
 
-```python
-{
-    "pipeline":      <fitted Pipeline>,
-    "feature_names": ["sepal length (cm)", "sepal width (cm)",
-                      "petal length (cm)", "petal width (cm)"],
-    "target_names":  ["setosa", "versicolor", "virginica"],
-}
-```
+**Aliases rather than version numbers.** The API loads
+`models:/IrisClassifier@production`, not `models:/IrisClassifier/3`. Promoting a
+new model is then a one-row change in the registry — no redeploy, and rollback is
+the same operation in reverse. Registered model, versions and aliases are three
+separate tables for the same reason git separates a repository, its commits and
+its branches: the versions are immutable history, the alias is a movable pointer.
 
-## Requirements
+**The sklearn flavour, not pyfunc.** `mlflow.pyfunc` exposes `predict()` only, and
+the response contract includes per-class probabilities, so the service loads the
+model through `mlflow.sklearn.load_model()` and gets the real `Pipeline` back.
+Class labels travel separately, in the `metadata` field of the `MLmodel` manifest.
 
-```
-fastapi==0.165.0
-uvicorn[standard]==0.54.0
-scikit-learn==1.8.0
-joblib==1.5.3
-```
+**Loading in `lifespan`, not at import.** In Practical Task 6 the model was a local
+file and loading it at import time was the right call. It is now a network request
+to another service that may not be up yet, so it happens inside the application
+lifecycle, where the failure can be caught.
 
-Python 3.13.
+**Fallback that cannot drift.** If MLflow is unreachable the API serves
+`model.joblib`, which is why that file is committed. `train.py` rewrites it *only*
+when it also moves the `production` alias — otherwise the file would hold the most
+recently trained model while the registry served the promoted one, and the service
+would quietly answer with a different model whenever it fell back.
 
-## Run locally
+**Fast failure.** The MLflow client retries 7 times with an exponential backoff
+factor of 2, which means roughly two minutes before an error surfaces. `main.py`
+lowers this to one retry and a 5-second timeout, so the fallback is a decision
+rather than a hang.
 
-```bash
-pip install -r requirements.txt
-python train.py              # regenerates model.joblib (optional)
-uvicorn main:app --reload
-```
+**Separate requirements per image.** The API image installs `mlflow-skinny`, the
+client without the tracking server, its web UI, matplotlib and pyarrow — around
+290 MB the API never touches. `pandas` and `skops` stay, because the model loader
+needs the first and the serialisation format is the second.
 
-The service is then available at `http://127.0.0.1:8000`.
-
-## Run with Docker
-
-```bash
-docker build -t ml-fastapi-docker .
-docker run -p 8000:8000 ml-fastapi-docker
-```
-
-If host port 8000 is already taken, map another one — the container port stays 8000:
-
-```bash
-docker run -p 8001:8000 ml-fastapi-docker
-```
-
-## API
-
-### `GET /`
-
-Health check.
-
-```json
-{"message": "ML API is running"}
-```
-
-### `POST /predict`
-
-Request body:
-
-```json
-{
-  "sepal_length": 5.1,
-  "sepal_width": 3.5,
-  "petal_length": 1.4,
-  "petal_width": 0.2
-}
-```
-
-Response:
-
-```json
-{
-  "prediction": "setosa",
-  "class_id": 0,
-  "confidence": 0.9808,
-  "probabilities": {
-    "setosa": 0.9808,
-    "versicolor": 0.0192,
-    "virginica": 0.0
-  }
-}
-```
-
-With curl:
-
-```bash
-curl -X POST http://127.0.0.1:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{"sepal_length":6.7,"sepal_width":3.0,"petal_length":5.2,"petal_width":2.3}'
-```
-
-### Input validation
-
-All four fields are required and must be greater than zero. Invalid input is
-rejected by Pydantic with HTTP **422** before it ever reaches the model:
-
-```bash
-curl -X POST http://127.0.0.1:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{"sepal_length":-1,"sepal_width":3.5,"petal_length":1.4,"petal_width":0.2}'
-# 422 Unprocessable Entity — "Input should be greater than 0"
-```
-
-### Interactive documentation
-
-Swagger UI is generated automatically from the Pydantic schemas:
-`http://127.0.0.1:8000/docs`
+**Host header validation.** MLflow 3 validates the `Host` header against a
+localhost-only allowlist by default. Inside compose the API reaches the server as
+`http://mlflow:5000`, so `--allowed-hosts` in `Dockerfile.mlflow` admits that name.
 
 ## Screenshots
 
-### Root endpoint — running locally with Uvicorn
-
-![Root endpoint, local](screenshots/root-local.png)
-
-### Swagger UI — successful prediction, running locally with Uvicorn
-
-![Swagger UI, local](screenshots/swagger-local.png)
-
-### Docker image build
-
-![Docker build](screenshots/docker-build.png)
-
-### Container startup and request log
-
-Requests are logged as coming from `172.17.0.1`, the Docker bridge gateway —
-that is the host as seen from inside the container, which confirms the traffic
-arrives through the published port.
-
-![Docker run](screenshots/docker-run.png)
-
-### Swagger UI — successful prediction, running inside the container
-
-![Swagger UI, container](screenshots/swagger-docker.png)
-
-## Notes
-
-- **Dependencies are pinned exactly.** `model.joblib` is a pickle that records the
-  fully qualified paths of scikit-learn classes; loading it with a different version
-  raises `InconsistentVersionWarning` and may fail outright.
-- **The model is loaded once, at import time**, not inside the request handler.
-  Deserialising on every request would be wasteful, and a missing or corrupted
-  artifact should break the service at startup rather than on the first user request.
-- **`model.joblib` is committed to the repository** so the image builds and runs
-  without a training step. The alternative is `RUN python train.py` in the Dockerfile.
-- **Uvicorn binds to `0.0.0.0` inside the container.** Binding to `127.0.0.1` would
-  attach it to the container's own loopback interface, leaving it unreachable from
-  the host even with the port published.
-- **The base image is `python:3.13-slim`, not Alpine.** scikit-learn ships
-  `manylinux` wheels built against glibc; on Alpine's musl libc pip would fall back
-  to compiling scipy and scikit-learn from source.
+| File | Shows |
+|---|---|
+| `mlflow-experiments.png` | Runs recorded in the MLflow tracking UI |
+| `model-registry.png` | `IrisClassifier` versions and the `production` alias on v3 |
+| `api-health.png` | `/health` reporting the registry, not the local file, as the model source |
+| `streamlit-ui.png` | Frontend returning a prediction served by registry version 3 |

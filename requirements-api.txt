@@ -1,0 +1,11 @@
+# API image. mlflow-skinny is the MLflow client without the tracking server,
+# its web UI, matplotlib and pyarrow -- roughly 290 MB the API never uses.
+# pandas and skops are still required: the former by the model loader, the
+# latter because that is the format train.py serialises the pipeline in.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+scikit-learn==1.8.0
+joblib==1.5.3
+mlflow-skinny==3.18.0
+pandas==3.1.1
+skops==0.16.0

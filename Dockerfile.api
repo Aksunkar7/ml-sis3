@@ -1,0 +1,18 @@
+FROM python:3.13-slim
+
+WORKDIR /app
+
+# Dependencies on their own layer: Docker reuses it as long as the file is
+# unchanged, so editing main.py does not reinstall scikit-learn.
+COPY requirements-api.txt .
+RUN pip install --no-cache-dir -r requirements-api.txt
+
+# train.py ships in this image too: the one-shot "trainer" service in
+# docker-compose.yml runs it from here to populate the registry.
+COPY main.py train.py model.joblib ./
+
+EXPOSE 8000
+
+# 0.0.0.0 binds every interface inside the container. Binding to 127.0.0.1
+# would leave the service unreachable from the host.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

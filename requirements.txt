@@ -1,5 +1,9 @@
-scikit-learn==1.8.0
+# Local development: everything needed to run train.py, the API and the UI
+# on one machine. The container images use the two narrower files below.
 fastapi==0.165.0
 uvicorn[standard]==0.54.0
 scikit-learn==1.8.0
 joblib==1.5.3
+mlflow==3.18.0
+streamlit==1.67.0
+requests==2.34.2

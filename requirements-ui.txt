@@ -1,0 +1,4 @@
+# UI image. The frontend only speaks HTTP, so it needs neither MLflow
+# nor scikit-learn.
+streamlit==1.67.0
+requests==2.34.2

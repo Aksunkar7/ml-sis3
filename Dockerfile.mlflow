@@ -1,0 +1,20 @@
+# Tracking server and Model Registry.
+# Built from the slim base rather than pulled as a prebuilt image, so the
+# MLflow version here is pinned to exactly the one train.py and the API use.
+FROM python:3.13-slim
+
+RUN pip install --no-cache-dir mlflow==3.18.0
+
+# Backend store and artifacts both live here; compose mounts a named volume
+# on this path so runs and registered models survive "docker compose down".
+WORKDIR /mlflow
+
+EXPOSE 5000
+
+# Four slashes in the sqlite URI: three belong to the scheme, the fourth is
+# the root of the absolute path /mlflow/mlflow.db.
+CMD ["mlflow", "server", \
+     "--host", "0.0.0.0", "--port", "5000", \
+     "--backend-store-uri", "sqlite:////mlflow/mlflow.db", \
+     "--default-artifact-root", "/mlflow/artifacts", \
+     "--allowed-hosts", "mlflow:5000,localhost:5000,127.0.0.1:5000"]
