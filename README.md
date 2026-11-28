@@ -187,6 +187,14 @@ client without the tracking server, its web UI, matplotlib and pyarrow — aroun
 290 MB the API never touches. `pandas` and `skops` stay, because the model loader
 needs the first and the serialisation format is the second.
 
+**Artifacts are proxied, not shared.** The tracking server runs with
+`--artifacts-destination`, so it stores artifacts itself and hands clients
+`mlflow-artifacts:/` URIs that resolve over HTTP. The alternative,
+`--default-artifact-root` with a local path, hands clients a bare filesystem
+path instead: the trainer would write into its own container and the API,
+looking at the same path, would find nothing. Only the MLflow service needs the
+volume.
+
 **Host header validation.** MLflow 3 validates the `Host` header against a
 localhost-only allowlist by default. Inside compose the API reaches the server as
 `http://mlflow:5000`, so `--allowed-hosts` in `Dockerfile.mlflow` admits that name.

@@ -11,10 +11,18 @@ WORKDIR /mlflow
 
 EXPOSE 5000
 
+# --artifacts-destination, NOT --default-artifact-root. The server proxies
+# artifact uploads and downloads over HTTP (--serve-artifacts is on by
+# default), so clients receive mlflow-artifacts:/ URIs and never touch the
+# filesystem. --default-artifact-root would instead hand them a bare local
+# path, which only the container holding the volume can resolve -- the
+# trainer would write into its own ephemeral /mlflow/artifacts and the API
+# would find nothing there.
+#
 # Four slashes in the sqlite URI: three belong to the scheme, the fourth is
 # the root of the absolute path /mlflow/mlflow.db.
 CMD ["mlflow", "server", \
      "--host", "0.0.0.0", "--port", "5000", \
      "--backend-store-uri", "sqlite:////mlflow/mlflow.db", \
-     "--default-artifact-root", "/mlflow/artifacts", \
+     "--artifacts-destination", "/mlflow/artifacts", \
      "--allowed-hosts", "mlflow:5000,localhost:5000,127.0.0.1:5000"]
