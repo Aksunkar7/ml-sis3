@@ -11,6 +11,11 @@ RUN pip install --no-cache-dir -r requirements-api.txt
 # docker-compose.yml runs it from here to populate the registry.
 COPY main.py train.py model.joblib ./
 
+# MLflow tries to tag each run with the git commit of the training code. There
+# is no git in the slim image, and GitPython prints a ten-line warning for
+# every attempt; this silences it. Nothing else depends on git here.
+ENV GIT_PYTHON_REFRESH=quiet
+
 EXPOSE 8000
 
 # 0.0.0.0 binds every interface inside the container. Binding to 127.0.0.1
